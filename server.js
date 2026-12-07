@@ -1,0 +1,61 @@
+const express=require('express'),Database=require('better-sqlite3'),bcrypt=require('bcryptjs'),jwt=require('jsonwebtoken'),multer=require('multer'),path=require('path'),fs=require('fs'),crypto=require('crypto');
+const SECRET=process.env.JWT_SECRET||crypto.randomBytes(32).toString('hex'); // set JWT_SECRET in production
+const DATA=process.env.DATA_DIR||path.join(__dirname,'data'),UP=path.join(DATA,'uploads');
+fs.mkdirSync(UP,{recursive:true});
+const db=new Database(path.join(DATA,'site.db'));
+db.exec(`create table if not exists admin(id integer primary key,email text unique,hash text);
+create table if not exists settings(k text primary key,v text);
+create table if not exists services(id integer primary key,icon text,title text,desc text,title_bn text,desc_bn text);
+create table if not exists projects(id integer primary key,title text,description text,category text,link text,media text,type text,created integer)`);
+const DEF={name:'Md. Junaeid',title:'Digital Marketer',tagline:'Helping Businesses Grow Through Strategic Digital Marketing.',tagline_bn:'কৌশলগত ডিজিটাল মার্কেটিংয়ের মাধ্যমে ব্যবসার প্রবৃদ্ধি।',
+intro:'I help businesses attract the right customers and grow with AI-powered video, high-converting ad campaigns and data-driven strategy.',intro_bn:'',
+photo:'',whatsapp:'https://wa.me/8801317982362',facebook:'',email:'',color_bg:'#050b1a',color_accent:'#3b82f6',
+categories:'AI Videos,Commercial Ads,Social Media Content,Website Projects,Digital Marketing Projects',seo_description:'Md. Junaeid - Digital Marketer. AI video creation, Meta ads, lead generation and business growth strategy.'};
+const ins=db.prepare('insert or ignore into settings values(?,?)');for(const k in DEF)ins.run(k,DEF[k]);
+if(!db.prepare('select count(*) c from services').get().c){const S=[['🎬','AI Video Creation','Cinematic AI-generated videos that tell your brand story fast.'],['🎥','Commercial Video Production','Professional commercials that build trust and drive sales.'],['📢','Video Ads Creation','Scroll-stopping video ads designed to convert.'],['📈','Digital Marketing','Full-funnel strategies that grow your online presence.'],['🎯','Meta Ads Campaign Management','Facebook & Instagram campaigns optimised for ROI.'],['🧲','Lead Generation','Predictable, qualified leads delivered to your inbox or WhatsApp.'],['🤝','Client Acquisition','Systems that turn strangers into paying clients.'],['💻','Website Design & Development','Fast, modern websites built to convert visitors.'],['📱','Social Media Page Management','Consistent, engaging content that grows your audience.'],['🚀','Business Growth Strategy','Clear data-driven roadmaps to scale your business.']];
+ const i=db.prepare('insert into services(icon,title,desc) values(?,?,?)');S.forEach(s=>i.run(...s));}
+const app=express();app.disable('x-powered-by');app.use(express.json({limit:'1mb'}));
+app.use((q,r,n)=>{r.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'strict-origin-when-cross-origin'});n()});
+const cookie=q=>Object.fromEntries((q.headers.cookie||'').split(';').map(c=>c.trim().split('=')).filter(a=>a[0]));
+const auth=(q,r,n)=>{try{q.admin=jwt.verify(cookie(q).tok,SECRET);n()}catch{r.status(401).json({error:'Unauthorized'})}};
+const settings=()=>Object.fromEntries(db.prepare('select * from settings').all().map(r=>[r.k,r.v]));
+const hits={};const limit=(q,r,n)=>{const k=q.ip,t=Date.now();hits[k]=(hits[k]||[]).filter(x=>t-x<9e5);if(hits[k].length>=10)return r.status(429).json({error:'Too many attempts. Try later.'});hits[k].push(t);n()};
+const setTok=(r,id)=>r.cookie?0:0;
+const sendTok=(r,a)=>r.set('Set-Cookie',`tok=${jwt.sign({id:a.id},SECRET,{expiresIn:'7d'})}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800${process.env.NODE_ENV==='production'?'; Secure':''}`);
+const valid=b=>/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(b.email||'')&&(b.password||'').length>=10;
+app.get('/api/setup-needed',(q,r)=>r.json({needed:!db.prepare('select 1 from admin').get()}));
+app.post('/api/setup',limit,(q,r)=>{if(db.prepare('select 1 from admin').get())return r.status(403).json({error:'Admin already exists'});
+ if(!valid(q.body))return r.status(400).json({error:'Valid email and a password of 10+ characters required'});
+ const id=db.prepare('insert into admin(email,hash) values(?,?)').run(q.body.email.toLowerCase(),bcrypt.hashSync(q.body.password,12)).lastInsertRowid;sendTok(r,{id});r.json({ok:1})});
+app.post('/api/login',limit,(q,r)=>{const a=db.prepare('select * from admin where email=?').get((q.body.email||'').toLowerCase());
+ if(!a||!bcrypt.compareSync(q.body.password||'',a.hash))return r.status(401).json({error:'Invalid email or password'});sendTok(r,a);r.json({ok:1})});
+app.post('/api/logout',(q,r)=>{r.set('Set-Cookie','tok=; HttpOnly; Path=/; Max-Age=0');r.json({ok:1})});
+app.get('/api/me',auth,(q,r)=>r.json({ok:1}));
+app.post('/api/password',auth,(q,r)=>{const a=db.prepare('select * from admin where id=?').get(q.admin.id);
+ if(!bcrypt.compareSync(q.body.current||'',a.hash)||(q.body.next||'').length<10)return r.status(400).json({error:'Wrong current password or new one under 10 chars'});
+ db.prepare('update admin set hash=? where id=?').run(bcrypt.hashSync(q.body.next,12),a.id);r.json({ok:1})});
+app.get('/api/site',(q,r)=>r.json({settings:settings(),services:db.prepare('select * from services order by id').all(),projects:db.prepare('select * from projects order by created desc').all()}));
+app.put('/api/settings',auth,(q,r)=>{const u=db.prepare('insert or replace into settings values(?,?)');
+ for(const k in q.body){if(!(k in DEF))continue;let v=String(q.body[k]).slice(0,2000);
+  if(/^color_/.test(k)&&!/^#[0-9a-f]{6}$/i.test(v))return r.status(400).json({error:'Invalid colour'});
+  if(['whatsapp','facebook'].includes(k)&&v&&!/^https?:\/\//.test(v))return r.status(400).json({error:k+' must start with https://'});
+  if(k==='email'&&v&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v))return r.status(400).json({error:'Invalid email'});
+  u.run(k,v)}r.json({ok:1})});
+const ext={'image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp','image/gif':'.gif','video/mp4':'.mp4','video/webm':'.webm','video/quicktime':'.mov'};
+const up=multer({storage:multer.diskStorage({destination:UP,filename:(q,f,c)=>c(null,crypto.randomBytes(12).toString('hex')+ext[f.mimetype])}),limits:{fileSize:200*1024*1024},fileFilter:(q,f,c)=>c(ext[f.mimetype]?null:new Error('Only JPG/PNG/WEBP/GIF/MP4/WEBM/MOV allowed'),!!ext[f.mimetype])});
+app.post('/api/upload',auth,(q,r)=>up.single('file')(q,r,e=>e?r.status(400).json({error:e.message}):q.file?r.json({url:'/uploads/'+q.file.filename,type:q.file.mimetype.split('/')[0]}):r.status(400).json({error:'No file'})));
+app.use('/uploads',express.static(UP,{maxAge:'30d'}));
+const crud=(name,table,cols)=>{const clean=b=>cols.map(c=>String(b[c]??'').slice(0,3000));
+ app.post('/api/'+name,auth,(q,r)=>{if(!q.body.title)return r.status(400).json({error:'Title required'});
+  r.json({id:db.prepare(`insert into ${table}(${cols},${table==='projects'?'created,':''}) values(${cols.map(()=>'?')}${table==='projects'?',?':''})`.replace(',)',')')).run(...clean(q.body),...(table==='projects'?[Date.now()]:[])).lastInsertRowid})});
+ app.put('/api/'+name+'/:id',auth,(q,r)=>{if(!q.body.title)return r.status(400).json({error:'Title required'});db.prepare(`update ${table} set ${cols.map(c=>c+'=?')} where id=?`).run(...clean(q.body),q.params.id);r.json({ok:1})});
+ app.delete('/api/'+name+'/:id',auth,(q,r)=>{db.prepare(`delete from ${table} where id=?`).run(q.params.id);r.json({ok:1})})};
+crud('services','services',['icon','title','desc','title_bn','desc_bn']);crud('projects','projects',['title','description','category','link','media','type']);
+const E=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+app.get('/',(q,r)=>{const s=settings(),base=process.env.SITE_URL||`${q.protocol}://${q.get('host')}`;
+ r.type('html').send(fs.readFileSync(path.join(__dirname,'public/index.html'),'utf8').replace(/{{TITLE}}/g,E(`${s.name} | ${s.title}`)).replace(/{{DESC}}/g,E(s.seo_description)).replace(/{{URL}}/g,E(base)).replace(/{{IMG}}/g,E(s.photo?base+s.photo:'')).replace(/{{BG}}/g,E(s.color_bg)).replace(/{{NAME}}/g,E(s.name)).replace(/{{JOB}}/g,E(s.title)))});
+app.get('/robots.txt',(q,r)=>r.type('text').send(`User-agent: *\nDisallow: /admin\nSitemap: ${process.env.SITE_URL||q.protocol+'://'+q.get('host')}/sitemap.xml`));
+app.get('/sitemap.xml',(q,r)=>r.type('xml').send(`<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${process.env.SITE_URL||q.protocol+'://'+q.get('host')}/</loc></url></urlset>`));
+app.get('/admin',(q,r)=>r.set('X-Robots-Tag','noindex').sendFile(path.join(__dirname,'public/admin.html')));
+app.use(express.static(path.join(__dirname,'public'),{index:false,maxAge:'1d'}));
+app.listen(process.env.PORT||3000,()=>console.log('Running on port '+(process.env.PORT||3000)));

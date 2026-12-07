@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Admin</title>
+<style>*{box-sizing:border-box}body{font-family:system-ui,sans-serif;background:#050b1a;color:#e8eefc;margin:0;padding:16px}.w{max-width:760px;margin:auto}
+input,textarea,select{width:100%;padding:10px;margin:4px 0 12px;border-radius:10px;border:1px solid #26365f;background:#0b1530;color:#fff;font:inherit}label{font-size:.85rem;color:#93a1c0}
+button{background:#3b82f6;border:0;color:#fff;padding:10px 18px;border-radius:10px;font:inherit;cursor:pointer;margin:2px}button.g{background:#26365f}button.d{background:#b91c1c}
+.c{background:#0b1530;border:1px solid #26365f;border-radius:14px;padding:16px;margin-bottom:14px}.t{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}#m{position:fixed;bottom:14px;left:14px;right:14px;text-align:center;padding:10px;border-radius:10px;background:#1d4ed8;display:none}img,video{max-width:160px;border-radius:8px}</style></head><body><div class="w" id="app"></div><div id="m"></div>
+<script>
+const $=i=>document.getElementById(i),A=$('app'),e=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const msg=t=>{const m=$('m');m.textContent=t;m.style.display='block';setTimeout(()=>m.style.display='none',3000)};
+async function api(u,m='GET',b){const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined}),j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Error');return j}
+async function up(f){const fd=new FormData();fd.append('file',f);const r=await fetch('/api/upload',{method:'POST',body:fd}),j=await r.json();if(!r.ok)throw new Error(j.error);return j}
+const SF=[['name','Name'],['title','Professional title'],['tagline','Tagline (English)'],['tagline_bn','Tagline (Bengali)'],['intro','Introduction (English)','t'],['intro_bn','Introduction (Bengali)','t'],['whatsapp','WhatsApp link'],['facebook','Facebook URL'],['email','Email'],['categories','Project categories (comma-separated)'],['seo_description','SEO description','t'],['color_bg','Background colour','c'],['color_accent','Accent colour','c']];
+async function boot(){try{await api('/api/me');dash()}catch{const n=(await api('/api/setup-needed')).needed;login(n)}}
+function login(setup){A.innerHTML=`<div class="c"><h2>${setup?'Create admin account':'Admin login'}</h2><label>Email</label><input id="em" type="email"><label>Password${setup?' (10+ characters)':''}</label><input id="pw" type="password"><button id="go">${setup?'Create account':'Log in'}</button></div>`;
+ $('go').onclick=async()=>{try{await api(setup?'/api/setup':'/api/login','POST',{email:$('em').value,password:$('pw').value});dash()}catch(x){msg(x.message)}}}
+let D,tab='s';
+async function dash(){D=await api('/api/site');draw()}
+function draw(){A.innerHTML=`<h2>Dashboard</h2><div class="t">${[['s','Profile & Settings'],['v','Services'],['p','Projects'],['a','Account']].map(([k,n])=>`<button class="${k===tab?'':'g'}" data-k="${k}">${n}</button>`).join('')}<button class="g" onclick="location='/'">View site</button><button class="g" id="lo">Log out</button></div><div id="b"></div>`;
+ A.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{tab=b.dataset.k;draw()});$('lo').onclick=async()=>{await api('/api/logout','POST');login(false)};({s:setT,v:svT,p:pjT,a:acT})[tab]()}
+function setT(){const s=D.settings;$('b').innerHTML=`<div class="c"><label>Profile photo</label><br>${s.photo?`<img src="${e(s.photo)}"><br>`:''}<input type="file" id="ph" accept="image/*"></div><div class="c">${SF.map(([k,n,t])=>`<label>${n}</label>${t==='t'?`<textarea id="f_${k}" rows="3">${e(s[k])}</textarea>`:`<input id="f_${k}" type="${t==='c'?'color':'text'}" value="${e(s[k])}">`}`).join('')}<button id="sv">Save</button></div>`;
+ $('ph').onchange=async x=>{try{const u=await up(x.target.files[0]);await api('/api/settings','PUT',{photo:u.url});msg('Photo updated');dash()}catch(z){msg(z.message)}};
+ $('sv').onclick=async()=>{try{const b={};SF.forEach(([k])=>b[k]=$('f_'+k).value);await api('/api/settings','PUT',b);msg('Saved – live now');dash()}catch(z){msg(z.message)}}}
+function svT(){$('b').innerHTML=`<div class="c"><h3>Add service</h3>${sf({})}<button id="add">Add</button></div>`+D.services.map(v=>`<div class="c" data-id="${v.id}">${sf(v)}<button class="sv">Save</button><button class="d dl">Delete</button></div>`).join('');
+ const rd=c=>Object.fromEntries([...c.querySelectorAll('[name]')].map(i=>[i.name,i.value]));
+ $('add').onclick=async()=>{try{await api('/api/services','POST',rd($('add').parentNode));dash()}catch(z){msg(z.message)}};
+ document.querySelectorAll('.sv').forEach(b=>b.onclick=async()=>{try{await api('/api/services/'+b.parentNode.dataset.id,'PUT',rd(b.parentNode));msg('Saved')}catch(z){msg(z.message)}});
+ document.querySelectorAll('.dl').forEach(b=>b.onclick=async()=>{if(confirm('Delete this service?')){await api('/api/services/'+b.parentNode.dataset.id,'DELETE');dash()}})}
+const sf=v=>[['icon','Icon (emoji)'],['title','Title'],['desc','Description'],['title_bn','Title (Bengali)'],['desc_bn','Description (Bengali)']].map(([k,n])=>`<label>${n}</label><input name="${k}" value="${e(v[k])}">`).join('');
+function pjT(){const cats=D.settings.categories.split(',').map(x=>x.trim()).filter(Boolean);
+ const pf=p=>`<label>Title</label><input name="title" value="${e(p.title)}"><label>Description</label><textarea name="description" rows="3">${e(p.description)}</textarea><label>Category</label><select name="category">${cats.map(c=>`<option ${c===p.category?'selected':''}>${e(c)}</option>`).join('')}</select><label>Link (optional)</label><input name="link" value="${e(p.link)}"><input type="hidden" name="media" value="${e(p.media)}"><input type="hidden" name="type" value="${e(p.type)}"><label>Image / video ${p.media?'(replace)':''}</label>${p.media?(p.type==='video'?`<video src="${e(p.media)}" muted></video>`:`<img src="${e(p.media)}">`):''}<input type="file" class="fl" accept="image/*,video/*">`;
+ $('b').innerHTML=`<div class="c" id="new"><h3>Add project</h3>${pf({})}<button id="add">Add project</button></div>`+D.projects.map(p=>`<div class="c" data-id="${p.id}">${pf(p)}<button class="sv">Save</button><button class="d dl">Delete</button></div>`).join('');
+ const rd=c=>Object.fromEntries([...c.querySelectorAll('[name]')].map(i=>[i.name,i.value]));
+ document.querySelectorAll('.fl').forEach(f=>f.onchange=async()=>{try{msg('Uploading…');const u=await up(f.files[0]),c=f.parentNode;c.querySelector('[name=media]').value=u.url;c.querySelector('[name=type]').value=u.type;msg('Uploaded – now press Save/Add')}catch(z){msg(z.message)}});
+ $('add').onclick=async()=>{try{await api('/api/projects','POST',rd($('new')));msg('Added');dash()}catch(z){msg(z.message)}};
+ document.querySelectorAll('.sv').forEach(b=>b.onclick=async()=>{try{await api('/api/projects/'+b.parentNode.dataset.id,'PUT',rd(b.parentNode));msg('Saved')}catch(z){msg(z.message)}});
+ document.querySelectorAll('.dl').forEach(b=>b.onclick=async()=>{if(confirm('Delete this project?')){await api('/api/projects/'+b.parentNode.dataset.id,'DELETE');dash()}})}
+function acT(){$('b').innerHTML=`<div class="c"><h3>Change password</h3><label>Current</label><input id="cu" type="password"><label>New (10+ characters)</label><input id="nx" type="password"><button id="cp">Change</button></div>`;
+ $('cp').onclick=async()=>{try{await api('/api/password','POST',{current:$('cu').value,next:$('nx').value});msg('Password changed')}catch(z){msg(z.message)}}}
+boot();
+</script></body></html>
